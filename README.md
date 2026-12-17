@@ -1,27 +1,38 @@
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
-  </a>
-</p>
+# T3-TaoXu-UI
 
-<h1 align="center">T3 Code</h1>
+> **Unofficial custom frontend fork** based on [pingdotgg/t3code](https://github.com/pingdotgg/t3code). Not affiliated with or endorsed by T3 Tools, Inc. See [TRADEMARK.md](./TRADEMARK.md) and [LICENSE](./LICENSE).
 
-<p align="center">The open-source control plane for coding agents.</p>
+Custom web frontend (`apps/web`) adding a compact sidebar footer **Quota Ring Capsule & Popover** for provider usage limits while reusing T3 Code's native `usageLimits` state and theme tokens.
 
-<p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
-  <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
-  <a href="https://app.t3.codes">Web</a> ·
-  <a href="./docs/README.md">Docs</a> ·
-  <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
-</p>
+## Custom Changes
 
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="T3 Code on desktop with a finished Claude thread, next to the phone app asking to approve a command from Codex" />
-  </a>
-</p>
+- **Sidebar Footer Quota Ring Capsule** ([`SidebarUsageCapsule.tsx`](./apps/web/src/components/sidebar/SidebarUsageCapsule.tsx)): replaces the footer `Usage` link with up to two monochrome provider progress rings (`16px` ring + percentage), showing a single-provider detail popover on ring hover and smoothly collapsing when update pills, undo notices, or narrow sidebars appear.
+- **Aligned Usage Popover**: clicking the capsule opens a `464px` popover with provider-colored quota bars, aligned reset times, Antigravity Gemini-first + fallback window selection, persistent `↑ / ↓` provider reordering (synced back to the capsule), and a shortcut to `/usage`.
+
+## Local Build & Usage in Desktop
+
+Requires [Vite+](https://viteplus.dev/) (`vp`):
+
+```bash
+vp i
+(cd apps/web && vp build)
+```
+
+In the T3 Code Desktop app:
+
+1. Open `View → Use Custom Frontend…` and select `apps/web/dist`.
+2. To revert to the official bundled UI at any time, choose `View → Restore Bundled Frontend`.
+
+## Syncing with Upstream Releases
+
+```bash
+./sync.sh                 # rebase onto latest fetched upstream v* tag
+./sync.sh v0.1.17         # rebase onto a specific upstream tag
+```
+
+---
+
+## Upstream Overview
 
 T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
 
