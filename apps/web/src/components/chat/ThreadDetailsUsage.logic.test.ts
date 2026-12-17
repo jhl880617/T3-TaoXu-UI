@@ -1,14 +1,21 @@
 import {
   ProviderDriverKind,
   ProviderInstanceId,
+  RunAttemptId,
+  RunId,
   type ServerProvider,
   type ServerProviderUsageLimits,
   type UsageLimitSourceSnapshot,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
+import {
+  deriveThreadTurnTelemetry,
+  poolSources,
+  resolveThreadDetailsLimits,
+} from "./ThreadDetailsUsage.logic";
 
 const now = Date.parse("2026-10-30T12:00:00.000Z");
 const checkedAt = "2026-10-30T11:59:00.000Z";
@@ -122,6 +129,188 @@ describe("resolveThreadDetailsLimits", () => {
     expect(shown(unsupported, sources, "gpt-5.6-sol[1m]")).toEqual({
       kind: "pool",
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
+    });
+  });
+});
+
+describe("deriveThreadTurnTelemetry", () => {
+  const runId = RunId.make("run-1");
+  const attemptId = RunAttemptId.make("attempt-1");
+  const dt = (iso: string) => DateTime.makeUnsafe(iso);
+
+  it("derives TTFT, active tok/s, and cache hit rate from turnTokenUsage", () => {
+    const result = deriveThreadTurnTelemetry(
+      {
+        runs: [
+          {
+            id: runId,
+            status: "completed",
+            requestedAt: dt("2026-12-17T10:00:00.000Z"),
+            startedAt: dt("2026-12-17T10:00:00.100Z"),
+            workStartedAt: dt("2026-12-17T10:00:00.200Z"),
+            completedAt: dt("2026-12-17T10:00:10.200Z"),
+          },
+        ],
+        attempts: [{ id: attemptId, runId }],
+        providerTurns: [
+          {
+            runAttemptId: attemptId,
+            ordinal: 1,
+            completedAt: dt("2026-12-17T10:00:10.200Z"),
+            turnTokenUsage: {
+              usageScope: "main_agent",
+              usageStatus: "complete",
+              hasSubagents: false,
+              inputTokens: 1000,
+              cachedInputTokens: 800,
+              outputTokens: 300,
+            },
+          },
+        ],
+        nodes: [
+          {
+            runId,
+            kind: "reasoning",
+            startedAt: dt("2026-12-17T10:00:01.200Z"),
+            completedAt: dt("2026-12-17T10:00:03.200Z"),
+          },
+          {
+            runId,
+            kind: "assistant_message",
+            startedAt: dt("2026-12-17T10:00:04.200Z"),
+            completedAt: dt("2026-12-17T10:00:08.200Z"),
+          },
+        ],
+        messages: [
+          {
+            runId,
+            role: "assistant",
+            text: "Hello world",
+            createdAt: dt("2026-12-17T10:00:04.200Z"),
+          },
+        ],
+        visibleTurnItems: [],
+      },
+      null,
+    );
+
+    expect(result).toEqual({
+      ttftMs: 1000,
+      durationMs: 10_000,
+      thinkingMs: 2000,
+      textGenerationMs: 4000,
+      outputTokens: 300,
+      tokensPerSec: 50,
+      outputChars: 11,
+      charsPerSec: 2.75,
+      inputTokens: 1000,
+      cacheHitPercent: 80,
+      isRunning: false,
+    });
+  });
+
+  it("falls back to character throughput when outputTokens is unavailable", () => {
+    const result = deriveThreadTurnTelemetry(
+      {
+        runs: [
+          {
+            id: runId,
+            status: "completed",
+            requestedAt: dt("2026-12-17T10:00:00.000Z"),
+            startedAt: dt("2026-12-17T10:00:00.000Z"),
+            completedAt: dt("2026-12-17T10:00:05.000Z"),
+          },
+        ],
+        attempts: [],
+        providerTurns: [],
+        nodes: [
+          {
+            runId,
+            kind: "assistant_message",
+            startedAt: dt("2026-12-17T10:00:01.000Z"),
+            completedAt: dt("2026-12-17T10:00:05.000Z"),
+          },
+        ],
+        messages: [
+          {
+            runId,
+            role: "assistant",
+            text: "a".repeat(200),
+            createdAt: dt("2026-12-17T10:00:01.000Z"),
+          },
+        ],
+        visibleTurnItems: [],
+      },
+      null,
+    );
+
+    expect(result?.tokensPerSec).toBeNull();
+    expect(result?.charsPerSec).toBe(50);
+    expect(result?.ttftMs).toBe(1000);
+    expect(result?.durationMs).toBe(5000);
+  });
+
+  it("keeps the last settled run metrics pinned while a new run is active", () => {
+    const runningRunId = RunId.make("run-2");
+    const result = deriveThreadTurnTelemetry(
+      {
+        runs: [
+          {
+            id: runId,
+            status: "completed",
+            requestedAt: dt("2026-12-17T10:00:00.000Z"),
+            startedAt: dt("2026-12-17T10:00:00.000Z"),
+            completedAt: dt("2026-12-17T10:00:05.000Z"),
+          },
+          {
+            id: runningRunId,
+            status: "running",
+            requestedAt: dt("2026-12-17T10:01:00.000Z"),
+            startedAt: dt("2026-12-17T10:01:00.000Z"),
+            completedAt: null,
+          },
+        ],
+        attempts: [{ id: attemptId, runId }],
+        providerTurns: [
+          {
+            runAttemptId: attemptId,
+            ordinal: 1,
+            completedAt: dt("2026-12-17T10:00:05.000Z"),
+            turnTokenUsage: {
+              usageScope: "main_agent",
+              usageStatus: "complete",
+              hasSubagents: false,
+              inputTokens: 500,
+              outputTokens: 200,
+            },
+          },
+        ],
+        nodes: [
+          {
+            runId,
+            kind: "assistant_message",
+            startedAt: dt("2026-12-17T10:00:01.000Z"),
+            completedAt: dt("2026-12-17T10:00:05.000Z"),
+          },
+          {
+            runId: runningRunId,
+            kind: "reasoning",
+            startedAt: dt("2026-12-17T10:01:02.000Z"),
+            completedAt: null,
+          },
+        ],
+        messages: [],
+        visibleTurnItems: [],
+      },
+      null,
+    );
+
+    expect(result).toMatchObject({
+      ttftMs: 1000,
+      durationMs: 5000,
+      outputTokens: 200,
+      tokensPerSec: 50,
+      isRunning: false,
     });
   });
 });

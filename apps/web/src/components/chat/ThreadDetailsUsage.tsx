@@ -15,6 +15,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
+import { formatDuration as formatElapsedDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
@@ -49,6 +50,7 @@ import {
   poolSources,
   resolveThreadDetailsLimits,
   resolveThreadHttpQuotas,
+  type ThreadTurnTelemetry,
 } from "./ThreadDetailsUsage.logic";
 
 const LegacyCollapsedLimitGroups = Schema.Array(Schema.String);
@@ -70,6 +72,7 @@ export interface ThreadDetailsUsageInput {
   readonly providers: readonly ServerProvider[];
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
+  readonly turnTelemetry?: ThreadTurnTelemetry | null;
 }
 
 export type UsageTone = "error" | "warning" | null;
@@ -337,22 +340,146 @@ function UsageAccessRow({
 }
 
 /** The thread's context window. The bar fills as context is used; the tick marks auto-compaction. */
-export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowSnapshot }) {
-  const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
+function ContextTelemetryChip({
+  label,
+  value,
+  unit,
+  mutedValue = false,
+}: {
+  readonly label: string;
+  readonly value: string;
+  readonly unit?: string | undefined;
+  readonly mutedValue?: boolean;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5 rounded-lg border border-border/60 bg-black/[0.025] px-2 py-1.5 dark:bg-white/[0.04]">
+      <span className="truncate text-3xs leading-none text-muted-foreground">{label}</span>
+      <span
+        className={cn(
+          "truncate text-xs leading-tight font-semibold tabular-nums",
+          mutedValue ? "font-medium text-muted-foreground" : "text-foreground",
+        )}
+      >
+        {value}
+        {unit ? (
+          <span className="ml-0.5 text-3xs font-normal text-muted-foreground">{unit}</span>
+        ) : null}
+      </span>
+    </div>
+  );
+}
+
+function splitDurationParts(
+  ms: number,
+  m: ReturnType<typeof useMessages>,
+): { readonly num: string; readonly unit: string } {
+  if (!Number.isFinite(ms) || ms < 0) return { num: "0", unit: "ms" };
+  if (ms < 1_000) return { num: String(Math.max(1, Math.round(ms))), unit: "ms" };
+  if (ms < 10_000) return { num: String(Math.round(ms / 100) / 10), unit: "s" };
+  const totalSeconds = Math.round(ms / 1_000);
+  if (totalSeconds < 60) return { num: String(totalSeconds), unit: "s" };
+  return { num: formatElapsedDuration(ms, m), unit: "" };
+}
+
+/** The thread's context window plus latest-turn latency and throughput telemetry. */
+export function ThreadDetailsContext({
+  usage,
+  telemetry = null,
+}: {
+  readonly usage: ContextWindowSnapshot | null;
+  readonly telemetry?: ThreadTurnTelemetry | null | undefined;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
+
+  const maxTokens =
+    usage && usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
-    maxTokens !== null && usage.usedPercentage !== null
+    usage && maxTokens !== null && usage.usedPercentage !== null
       ? Math.round(Math.max(0, Math.min(100, usage.usedPercentage)))
       : null;
-  const threshold = usage.autoCompactThreshold ?? null;
-  const { inputTokens = null, cachedInputTokens = null, outputTokens = null } = usage;
+  const threshold = usage?.autoCompactThreshold ?? null;
+  const inputTokens = usage?.inputTokens ?? null;
+  const cachedInputTokens = usage?.cachedInputTokens ?? null;
+  const outputTokens = usage?.outputTokens ?? null;
   const tick =
     maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
       ? (threshold / maxTokens) * 100
       : null;
-  const gt = useGT();
-  const m = useMessages();
-  const locale = useFormattingLocale();
-  const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
+  const usedTokens = usage ? formatContextWindowTokens(usage.usedTokens, locale) : null;
+
+  const ttftParts = telemetry?.ttftMs != null ? splitDurationParts(telemetry.ttftMs, m) : null;
+  const durParts =
+    telemetry?.durationMs != null ? splitDurationParts(telemetry.durationMs, m) : null;
+  const usesCharsFallback = telemetry?.tokensPerSec === null && telemetry?.charsPerSec !== null;
+  const speedValue =
+    telemetry?.tokensPerSec != null
+      ? telemetry.tokensPerSec >= 100
+        ? String(Math.round(telemetry.tokensPerSec))
+        : telemetry.tokensPerSec.toFixed(1)
+      : telemetry?.charsPerSec != null
+        ? `~${Math.round(telemetry.charsPerSec)}`
+        : null;
+  const speedUnit =
+    telemetry?.tokensPerSec != null
+      ? "tok/s"
+      : telemetry?.charsPerSec != null
+        ? gt`ch/s`
+        : undefined;
+
+  const thinkingLabel =
+    telemetry?.thinkingMs != null
+      ? gt`Thinking ${{ thinkingTime: formatElapsedDuration(telemetry.thinkingMs, m) }}`
+      : null;
+  const outputTimeLabel =
+    telemetry?.textGenerationMs != null
+      ? gt`Output ${{ outputTime: formatElapsedDuration(telemetry.textGenerationMs, m) }}`
+      : null;
+  const inputSummaryLabel =
+    telemetry?.inputTokens != null && telemetry.cacheHitPercent != null
+      ? gt`In ${{ tokens: formatContextWindowTokens(telemetry.inputTokens, locale) }} (${{ percent: telemetry.cacheHitPercent }}% cached)`
+      : telemetry?.inputTokens != null
+        ? gt`In ${{ tokens: formatContextWindowTokens(telemetry.inputTokens, locale) }}`
+        : null;
+  const outputSummaryLabel =
+    telemetry?.outputTokens != null
+      ? gt`Out ${{ tokens: telemetry.outputTokens.toLocaleString(locale) }} tok`
+      : telemetry && telemetry.outputChars > 0
+        ? gt`~${{ count: telemetry.outputChars.toLocaleString(locale) }} chars`
+        : null;
+
+  const telemetryChips: Array<{
+    readonly key: string;
+    readonly label: string;
+    readonly value: string;
+    readonly unit?: string | undefined;
+  }> = [];
+  if (ttftParts) {
+    telemetryChips.push({
+      key: "ttft",
+      label: gt`First token`,
+      value: ttftParts.num,
+      unit: ttftParts.unit,
+    });
+  }
+  if (speedValue !== null) {
+    telemetryChips.push({
+      key: "speed",
+      label: usesCharsFallback ? gt`Text rate` : gt`Output speed`,
+      value: speedValue,
+      unit: speedUnit,
+    });
+  }
+  if (durParts) {
+    telemetryChips.push({
+      key: "duration",
+      label: gt`Turn time`,
+      value: durParts.num,
+      unit: durParts.unit,
+    });
+  }
+
   return (
     <ThreadDetailsSection
       headingId="thread-details-context-heading"
@@ -360,52 +487,89 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
       showHeading={false}
       data-thread-details-compact-rows
     >
-      <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
-        <UsageRow
-          label={gt({ context: "context window row label" })`Context`}
-          fill={used}
-          tone={used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null}
-          tick={tick}
-          muted
-          value={
-            maxTokens !== null
-              ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, locale)}`
-              : usedTokens
-          }
-          ariaValue={used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`}
-          tooltip={
-            <>
-              <span className="text-foreground">
-                {used !== null
-                  ? gt`Context: ${{ used }}% used`
-                  : gt`Context: ${{ usedTokens }} tokens used`}
-              </span>
-              {maxTokens !== null ? (
-                <span className="text-muted-foreground">
-                  {gt`${{ used: usage.usedTokens.toLocaleString(locale) }} of ${{ max: maxTokens.toLocaleString(locale) }} tokens`}
+      {usage && usedTokens !== null ? (
+        <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs">
+          <UsageRow
+            label={gt({ context: "context window row label" })`Context`}
+            fill={used}
+            tone={used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null}
+            tick={tick}
+            muted
+            value={
+              maxTokens !== null
+                ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, locale)}`
+                : usedTokens
+            }
+            ariaValue={used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`}
+            tooltip={
+              <>
+                <span className="text-foreground">
+                  {used !== null
+                    ? gt`Context: ${{ used }}% used`
+                    : gt`Context: ${{ usedTokens }} tokens used`}
                 </span>
-              ) : null}
-              {inputTokens !== null ? (
-                <span className="text-muted-foreground">
-                  {cachedInputTokens !== null && cachedInputTokens > 0
-                    ? gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}, ${{ cached: cachedInputTokens.toLocaleString(locale) }} cached`
-                    : gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}`}
-                </span>
-              ) : null}
-              {outputTokens !== null ? (
-                <span className="text-muted-foreground">
-                  {gt`Output: ${{ tokens: outputTokens.toLocaleString(locale) }}`}
-                </span>
-              ) : null}
-              {threshold !== null && threshold > 0 ? (
-                <span className="text-muted-foreground">
-                  {formatContextWindowCompactionMessage(threshold, m, locale)}
-                </span>
-              ) : null}
-            </>
-          }
-        />
-      </div>
+                {maxTokens !== null ? (
+                  <span className="text-muted-foreground">
+                    {gt`${{ used: usage.usedTokens.toLocaleString(locale) }} of ${{ max: maxTokens.toLocaleString(locale) }} tokens`}
+                  </span>
+                ) : null}
+                {inputTokens !== null ? (
+                  <span className="text-muted-foreground">
+                    {cachedInputTokens !== null && cachedInputTokens > 0
+                      ? gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}, ${{ cached: cachedInputTokens.toLocaleString(locale) }} cached`
+                      : gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}`}
+                  </span>
+                ) : null}
+                {outputTokens !== null ? (
+                  <span className="text-muted-foreground">
+                    {gt`Output: ${{ tokens: outputTokens.toLocaleString(locale) }}`}
+                  </span>
+                ) : null}
+                {threshold !== null && threshold > 0 ? (
+                  <span className="text-muted-foreground">
+                    {formatContextWindowCompactionMessage(threshold, m, locale)}
+                  </span>
+                ) : null}
+              </>
+            }
+          />
+        </div>
+      ) : null}
+      {telemetry && telemetryChips.length > 0 ? (
+        <div className="mt-1.5 flex flex-col gap-1 px-2.5">
+          <div
+            className={cn(
+              "grid gap-1.5",
+              telemetryChips.length === 1
+                ? "grid-cols-1"
+                : telemetryChips.length === 2
+                  ? "grid-cols-2"
+                  : "grid-cols-3",
+            )}
+          >
+            {telemetryChips.map((chip) => (
+              <ContextTelemetryChip
+                key={chip.key}
+                label={chip.label}
+                value={chip.value}
+                unit={chip.unit}
+              />
+            ))}
+          </div>
+          {thinkingLabel !== null || outputTimeLabel !== null ? (
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-0.5 pt-0.5 text-2xs leading-tight text-muted-foreground tabular-nums">
+              {thinkingLabel ? <span>{thinkingLabel}</span> : null}
+              {outputTimeLabel ? <span className="ms-auto">{outputTimeLabel}</span> : null}
+            </div>
+          ) : null}
+          {inputSummaryLabel !== null || outputSummaryLabel !== null ? (
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-0.5 text-2xs leading-tight text-muted-foreground tabular-nums">
+              {inputSummaryLabel ? <span>{inputSummaryLabel}</span> : null}
+              {outputSummaryLabel ? <span className="ms-auto">{outputSummaryLabel}</span> : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </ThreadDetailsSection>
   );
 }
