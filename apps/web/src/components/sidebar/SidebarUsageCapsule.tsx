@@ -401,7 +401,7 @@ export const SidebarUsageCapsule = memo(function SidebarUsageCapsule() {
         role="group"
         aria-label={gt`Usage`}
         className={cn(
-          "ms-0.5 inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-sidebar-border bg-transparent px-1 text-xs leading-none font-medium whitespace-nowrap text-foreground tabular-nums",
+          "ms-0.5 inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-sidebar-muted-foreground/40 bg-transparent px-1 text-xs leading-none font-medium whitespace-nowrap text-foreground tabular-nums",
           collapseClass,
         )}
       >
