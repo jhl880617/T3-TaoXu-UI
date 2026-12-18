@@ -86,10 +86,12 @@ function PopoverUsageRow({
   entry,
   item,
   now,
+  compact = false,
 }: {
   readonly entry: SidebarUsageProviderEntry;
   readonly item: SidebarUsageWindowItem;
   readonly now: number;
+  readonly compact?: boolean | undefined;
 }) {
   const m = useMessages();
   const details =
@@ -99,6 +101,48 @@ function PopoverUsageRow({
   const label = details?.label ?? item.label;
   const resetsIn = formatResetsIn(item.window, now, m, "refill");
   const isMuted = entry.status !== "ok";
+  const track = (
+    <div className="relative h-5.5">
+      <div className="absolute inset-x-0 top-[7px] bottom-[7px] rounded-full bg-muted" />
+      {item.displayedPercent > 0 ? (
+        <div
+          className={cn(
+            "absolute top-[7px] bottom-[7px] left-0 rounded-full",
+            isMuted && "opacity-45",
+          )}
+          style={{ width: `${item.displayedPercent}%`, backgroundColor: entry.color }}
+        />
+      ) : null}
+    </div>
+  );
+  const resetCell = (
+    <div
+      className={cn(
+        "justify-self-end text-right text-2xs whitespace-nowrap text-muted-foreground tabular-nums",
+        compact && resetsIn && "ps-4",
+      )}
+    >
+      {resetsIn ?? ""}
+    </div>
+  );
+
+  if (compact) {
+    return (
+      <div className="col-span-4 grid grid-cols-subgrid items-center py-0.5 text-xs">
+        <span className="max-w-48 truncate text-muted-foreground">{label}</span>
+        <span
+          className={cn(
+            "ps-9 pe-4 text-right font-medium tabular-nums",
+            isMuted ? "text-muted-foreground" : "text-foreground",
+          )}
+        >
+          {item.displayedPercent}%
+        </span>
+        {track}
+        {resetCell}
+      </div>
+    );
+  }
 
   return (
     <div className="grid grid-cols-[minmax(0,13.5rem)_minmax(5rem,1fr)_5.75rem] items-center gap-x-4 py-0.5">
@@ -113,21 +157,8 @@ function PopoverUsageRow({
           {item.displayedPercent}%
         </span>
       </div>
-      <div className="relative h-5.5">
-        <div className="absolute inset-x-0 top-[7px] bottom-[7px] rounded-full bg-muted" />
-        {item.displayedPercent > 0 ? (
-          <div
-            className={cn(
-              "absolute top-[7px] bottom-[7px] left-0 rounded-full",
-              isMuted && "opacity-45",
-            )}
-            style={{ width: `${item.displayedPercent}%`, backgroundColor: entry.color }}
-          />
-        ) : null}
-      </div>
-      <div className="justify-self-end text-right text-2xs whitespace-nowrap text-muted-foreground tabular-nums">
-        {resetsIn ?? ""}
-      </div>
+      {track}
+      {resetCell}
     </div>
   );
 }
@@ -154,28 +185,57 @@ function ProviderUsageSection({
   entry,
   now,
   showDivider,
+  compact = false,
   rightSlot,
 }: {
   readonly entry: SidebarUsageProviderEntry;
   readonly now: number;
   readonly showDivider: boolean;
+  readonly compact?: boolean | undefined;
   readonly rightSlot?: ReactNode | undefined;
 }) {
   const gt = useGT();
   return (
     <div className={cn(showDivider && "mt-3 border-t border-border/60 pt-3")}>
-      <div className="mb-1.5 flex items-center gap-1.5 font-semibold text-foreground">
-        <MonochromeUsageProviderIcon kind={entry.kind} className="size-4 text-foreground" />
-        <span>{entry.label}</span>
+      <div className="mb-1.5 flex items-center gap-4 font-semibold text-foreground">
+        <span className="flex items-center gap-1.5">
+          <MonochromeUsageProviderIcon kind={entry.kind} className="size-4 text-foreground" />
+          <span>{entry.label}</span>
+        </span>
         {rightSlot ? <span className="ms-auto flex items-center gap-1.5">{rightSlot}</span> : null}
       </div>
       {entry.windows.length > 0 ? (
-        entry.windows.map((item) => (
-          <PopoverUsageRow key={item.id} entry={entry} item={item} now={now} />
-        ))
+        compact ? (
+          <div className="grid grid-cols-[minmax(0,auto)_auto_7.75rem_auto] items-center">
+            {entry.windows.map((item) => (
+              <PopoverUsageRow key={item.id} entry={entry} item={item} now={now} compact />
+            ))}
+          </div>
+        ) : (
+          entry.windows.map((item) => (
+            <PopoverUsageRow key={item.id} entry={entry} item={item} now={now} />
+          ))
+        )
       ) : (
         <p className="py-0.5 text-muted-foreground">{entryNoticeText(entry, gt)}</p>
       )}
+    </div>
+  );
+}
+
+function UsagePopoverFooter({ onOpenUsagePage }: { readonly onOpenUsagePage: () => void }) {
+  return (
+    <div className="mt-3 border-t border-border/60 pt-2.5">
+      <button
+        type="button"
+        onClick={onOpenUsagePage}
+        className="inline-flex cursor-pointer items-center gap-1 font-medium text-primary outline-hidden ring-ring hover:underline focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-inset"
+      >
+        <span>
+          <T>Open usage page</T>
+        </span>
+        <ArrowUpRightIcon className="size-3.5" aria-hidden="true" />
+      </button>
     </div>
   );
 }
@@ -239,8 +299,8 @@ export const SidebarUsageCapsule = memo(function SidebarUsageCapsule() {
       if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
         void refreshUsageLimits(
           environmentId,
-          () => refreshProviders({ environmentId, input: { limitsOnly: true, fresh: false } }),
-          true,
+          () => refreshProviders({ environmentId, input: { limitsOnly: true, fresh: true } }),
+          false,
         );
       }
     }
@@ -375,18 +435,7 @@ export const SidebarUsageCapsule = memo(function SidebarUsageCapsule() {
               <p className="py-2 text-muted-foreground">
                 <T>No provider on the selected environments reports subscription limits.</T>
               </p>
-              <div className="mt-3 border-t border-border/60 pt-2.5">
-                <button
-                  type="button"
-                  onClick={handleOpenUsagePage}
-                  className="inline-flex cursor-pointer items-center gap-1 font-medium text-primary outline-hidden ring-ring hover:underline focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-inset"
-                >
-                  <span>
-                    <T>Open usage page</T>
-                  </span>
-                  <ArrowUpRightIcon className="size-3.5" aria-hidden="true" />
-                </button>
-              </div>
+              <UsagePopoverFooter onOpenUsagePage={handleOpenUsagePage} />
             </div>
           </PopoverPopup>
         </Popover>
@@ -456,11 +505,12 @@ export const SidebarUsageCapsule = memo(function SidebarUsageCapsule() {
           onMouseLeave={handleHoverMouseLeave}
         >
           {hoveredEntry ? (
-            <div className="flex w-116 max-w-[calc(100vw-3rem)] flex-col text-xs">
+            <div className="flex w-fit min-w-72 max-w-[calc(100vw-3rem)] flex-col text-xs">
               <ProviderUsageSection
                 entry={hoveredEntry}
                 now={now}
                 showDivider={false}
+                compact
                 rightSlot={
                   hoverRightLabel ? (
                     <span className="text-2xs font-normal text-muted-foreground tabular-nums">
@@ -539,18 +589,7 @@ export const SidebarUsageCapsule = memo(function SidebarUsageCapsule() {
                 );
               })}
             </div>
-            <div className="mt-3 border-t border-border/60 pt-2.5">
-              <button
-                type="button"
-                onClick={handleOpenUsagePage}
-                className="inline-flex cursor-pointer items-center gap-1 font-medium text-primary outline-hidden ring-ring hover:underline focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-inset"
-              >
-                <span>
-                  <T>Open usage page</T>
-                </span>
-                <ArrowUpRightIcon className="size-3.5" aria-hidden="true" />
-              </button>
-            </div>
+            <UsagePopoverFooter onOpenUsagePage={handleOpenUsagePage} />
           </div>
         </PopoverPopup>
       </Popover>
